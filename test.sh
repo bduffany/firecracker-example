@@ -18,7 +18,8 @@ touch "$LOGFILE"
 # Run firecracker in the background until the script exits
 ./firecracker --api-sock "$API_SOCKET" &
 FIRECRACKER_PID=$!
-trap 'kill -TERM $FIRECRACKER_PID $TAIL_PID' EXIT
+CLEANUP="kill -TERM $FIRECRACKER_PID"
+trap 'eval "$CLEANUP"' EXIT
 
 function curlfc() {
   METHOD="$1"
@@ -45,10 +46,21 @@ curlfc PUT /boot-source '{
   "initrd_path": "./initrd.cpio"
 }'
 
+
+# Set up tap device
+ip tuntap add vmtap0 mode tap
+CLEANUP="ip tuntap delete vmtap0 mode tap ; $CLEANUP"
+# ip addr add 172.16.0.1/30 dev vmtap0
+ip link set vmtap0 up
+echo 1 | tee /proc/sys/net/ipv4/ip_forward
+curlfc PUT /network-interfaces/vmnet0 '{"iface_id":"vmnet0","guest_mac":"06:00:AC:10:00:02","host_dev_name":"vmtap0"}'
+
+# Start VM
 curlfc PUT /actions '{"action_type": "InstanceStart"}'
 
 tail -f "$LOGFILE" &
 TAIL_PID=$!
+CLEANUP="sleep 1; kill -KILL $TAIL_PID ; $CLEANUP"
 
 for i in $(seq 100); do
   echo "--- Round $i: Letting the VM run for a little while ..."
